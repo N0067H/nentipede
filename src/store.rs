@@ -1,10 +1,13 @@
 use std::{
-    fs,
+    collections::VecDeque,
+    fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
 use sha2::{Digest, Sha256};
+
+const QUEUE_HEADER: &[u8] = b"\xffnentipede-queue-v1\n";
 
 #[derive(Clone)]
 pub struct Store {
@@ -43,24 +46,51 @@ impl Store {
             return Err("Context size exceeded".into());
         }
 
-        self.write_checkpoint(context)
+        let _lock = self.lock_queue().map_err(|_| "File lock failure")?;
+        let mut queue = self.read_queue()?;
+        queue.push_back(context.into());
+        self.write_queue(&queue)
             .map_err(|_| "File write failure".into())
     }
 
     pub fn resume(&self) -> Result<String, String> {
-        match fs::read_to_string(&self.path) {
-            Ok(context) => Ok(context),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Ok("No checkpoint found.".into())
-            }
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => Err("Invalid UTF-8".into()),
-            Err(_) => Err("File read failure".into()),
-        }
+        let _lock = self.lock_queue().map_err(|_| "File lock failure")?;
+        let mut queue = self.read_queue()?;
+        let Some(context) = queue.pop_front() else {
+            return Ok("No checkpoint found.".into());
+        };
+        self.write_queue(&queue).map_err(|_| "File write failure")?;
+        Ok(context)
     }
 
-    fn write_checkpoint(&self, context: &str) -> io::Result<()> {
+    fn lock_queue(&self) -> io::Result<File> {
+        let lock = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.path.with_extension("lock"))?;
+        lock.lock()?;
+        Ok(lock)
+    }
+
+    fn read_queue(&self) -> Result<VecDeque<String>, &'static str> {
+        let bytes = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(VecDeque::new()),
+            Err(_) => return Err("File read failure"),
+        };
+        if let Some(queue) = bytes.strip_prefix(QUEUE_HEADER) {
+            return serde_json::from_slice(queue).map_err(|_| "File read failure");
+        }
+
+        let context = String::from_utf8(bytes).map_err(|_| "Invalid UTF-8")?;
+        Ok(VecDeque::from([context]))
+    }
+
+    fn write_queue(&self, queue: &VecDeque<String>) -> io::Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
-        file.write_all(context.as_bytes())?;
+        file.write_all(QUEUE_HEADER)?;
+        serde_json::to_writer(file.as_file_mut(), queue)?;
         file.persist(&self.path)?;
         Ok(())
     }
@@ -71,18 +101,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preserves_and_overwrites_context_across_instances() {
+    fn consumes_checkpoints_in_order_across_instances() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(Path::new("/workspace"), dir.path()).unwrap();
         assert_eq!(store.resume().unwrap(), "No checkpoint found.");
         let context = " 한글\n  JSON: {\"x\": 1}\n\n";
         store.checkpoint(context).unwrap();
         let other = Store::new(Path::new("/workspace"), dir.path()).unwrap();
+        other.checkpoint("second").unwrap();
         assert_eq!(other.resume().unwrap(), context);
-        other.checkpoint("replacement").unwrap();
-        assert_eq!(store.resume().unwrap(), "replacement");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-        assert!(store.path.extension().is_none());
+        assert_eq!(store.resume().unwrap(), "second");
+        assert_eq!(other.resume().unwrap(), "No checkpoint found.");
+    }
+
+    #[test]
+    fn preserves_legacy_checkpoint_at_the_front() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(Path::new("/workspace"), dir.path()).unwrap();
+        let legacy = r#"["context", "written as JSON"]"#;
+        fs::write(&store.path, legacy).unwrap();
+        store.checkpoint("new checkpoint").unwrap();
+
+        assert_eq!(store.resume().unwrap(), legacy);
+        assert_eq!(store.resume().unwrap(), "new checkpoint");
+        assert_eq!(store.resume().unwrap(), "No checkpoint found.");
     }
 
     #[test]

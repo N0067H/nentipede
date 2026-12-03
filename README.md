@@ -1,6 +1,6 @@
 # nentipede
 
-A local MCP server that preserves a workspace's latest checkpoint for another agent to resume. Context is stored as opaque UTF-8 text, up to 4096 bytes.
+A local MCP server that queues a workspace's checkpoints for another agent to resume. Each checkpoint stores up to 4096 bytes of opaque UTF-8 text.
 
 ## Principles
 
@@ -33,7 +33,7 @@ claude mcp add --transport stdio nentipede -- /absolute/path/to/nentipede --work
 codex mcp add nentipede -- /absolute/path/to/nentipede --workspace /absolute/path/to/project
 ```
 
-Ask an agent to save its current work with `checkpoint`, then ask the other agent to retrieve it with `resume`. Checkpoints are overwritten on each save and remain available after a restart. On Linux, files are stored under `~/.local/share/nentipede/checkpoints/` (or the XDG data directory when configured). They may contain sensitive information.
+Ask an agent to save its current work with `checkpoint`, then ask the other agent to retrieve it with `resume`. Each save adds a checkpoint to the end of the workspace queue. Each `resume` retrieves and removes the oldest pending checkpoint. Pending checkpoints remain available after a restart, and a checkpoint saved by an older version becomes the first pending item. On Linux, files are stored under `~/.local/share/nentipede/checkpoints/` (or the XDG data directory when configured). They may contain sensitive information.
 
 ## Example Scenario
 

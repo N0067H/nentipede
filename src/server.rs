@@ -19,7 +19,7 @@ impl Server {
         Self { store }
     }
 
-    #[tool(description = "Save current work state for another agent to resume.")]
+    #[tool(description = "Add the current work state to the workspace checkpoint queue.")]
     async fn checkpoint(
         &self,
         Parameters(request): Parameters<CheckpointRequest>,
@@ -30,7 +30,7 @@ impl Server {
         }
     }
 
-    #[tool(description = "Retrieve the last saved work state.")]
+    #[tool(description = "Retrieve and remove the oldest pending checkpoint.")]
     async fn resume(&self) -> CallToolResult {
         match self.store.resume() {
             Ok(context) => CallToolResult::success(vec![ContentBlock::text(context)]),
