@@ -8,6 +8,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 const QUEUE_HEADER: &[u8] = b"\xffnentipede-queue-v1\n";
+const MAX_CONTEXT_BYTES: usize = 65536;
 
 #[derive(Clone)]
 pub struct Store {
@@ -42,7 +43,7 @@ impl Store {
         if context.is_empty() {
             return Err("Empty context".into());
         }
-        if context.len() > 4096 {
+        if context.len() > MAX_CONTEXT_BYTES {
             return Err("Context size exceeded".into());
         }
 
@@ -133,10 +134,10 @@ mod tests {
         let first = Store::new(Path::new("/one"), dir.path()).unwrap();
         let second = Store::new(Path::new("/two"), dir.path()).unwrap();
         assert!(first.checkpoint("").is_err());
-        assert!(first.checkpoint(&"가".repeat(1366)).is_err());
-        first.checkpoint(&"a".repeat(4096)).unwrap();
+        assert!(first.checkpoint(&"가".repeat(21846)).is_err());
+        first.checkpoint(&"a".repeat(MAX_CONTEXT_BYTES)).unwrap();
         assert_eq!(second.resume().unwrap(), "No checkpoint found.");
-        assert_eq!(first.resume().unwrap().len(), 4096);
+        assert_eq!(first.resume().unwrap().len(), MAX_CONTEXT_BYTES);
         fs::write(&first.path, [0xff]).unwrap();
         assert_eq!(first.resume().unwrap_err(), "Invalid UTF-8");
     }

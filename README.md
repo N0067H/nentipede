@@ -1,6 +1,6 @@
 # nentipede
 
-A local MCP server that queues a workspace's checkpoints for another agent to resume. Each checkpoint stores up to 4096 bytes of opaque UTF-8 text.
+A local MCP server that queues a workspace's checkpoints for another agent to resume. Each checkpoint stores up to 65536 bytes of opaque UTF-8 text.
 
 ## Principles
 
